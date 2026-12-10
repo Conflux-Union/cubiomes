@@ -13,6 +13,8 @@ int biomeExists(int mc, int id)
 
         switch (id)
         {
+        case ice_caves:
+            return mc >= MC_26_4;
         case dappled_forest:
             return mc >= MC_26_3;
         case sulfur_caves:
@@ -62,7 +64,6 @@ int biomeExists(int mc, int id)
         case warm_ocean:
         case lukewarm_ocean:
         case cold_ocean:
-        case deep_warm_ocean:
         case deep_lukewarm_ocean:
         case deep_cold_ocean:
         case deep_frozen_ocean:
@@ -218,8 +219,12 @@ int isOverworld(int mc, int id)
         return mc >= MC_1_20;
     case pale_garden:
         return mc >= MC_1_21_4;
+    case sulfur_caves:
+        return mc >= MC_26_2;
     case dappled_forest:
         return mc >= MC_26_3;
+    case ice_caves:
+        return mc >= MC_26_4;
     }
     return 1;
 }

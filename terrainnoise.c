@@ -173,13 +173,13 @@ void initTerrainNoise(TerrainNoise *params, uint64_t ws, int dim) {
 
     applySeed(&params->g, dim, ws);
 
-    initBlendedNoise(&params->base3dNoise, ws, dim);
+    initBlendedNoise(&params->base3dNoise, ws, dim, params->g.mc);
 
     if (dim != DIM_NETHER && (params->g.mc < MC_1_18 || dim == DIM_END)) {
-        initSurfaceNoise(&params->sn, dim, ws);
+        initSurfaceNoise(&params->sn, dim, ws, params->g.mc);
     }
 
-    if (dim == DIM_OVERWORLD) {
+    if (params->g.mc >= MC_1_18 && dim == DIM_OVERWORLD) {
         Xoroshiro wsx;
         xSetSeed(&wsx, ws);
         const uint64_t lo = xNextLong(&wsx);
@@ -320,27 +320,30 @@ static inline double noiseGradientDensity(double min, double max) {
     return f > 0. ? f * 4. : f;
 }
 
-double sampleSpaghettiRoughness(TerrainNoise *params, int x, int y, int z) {
+double sampleSpaghettiRoughness(const TerrainNoise *params, int x, int y, int z) {
     double spaghettiRoughnessModulator = map(sampleDoublePerlin(&params->noises[OTP_SPAGHETTI_ROUGHNESS_MODULATOR], x, y, z), -1.0, 1.0, 0.0, 0.1);
     return (0.4 - fabs(sampleDoublePerlin(&params->noises[OTP_SPAGHETTI_ROUGHNESS], x, y, z))) * spaghettiRoughnessModulator;
 }
 
-double sampleSpaghetti2dThicknessModulator(TerrainNoise *params, int x, int y, int z) {
+double sampleSpaghetti2dThicknessModulator(const TerrainNoise *params, int x, int y, int z) {
     return map(sampleDoublePerlin(&params->noises[OTP_SPAGHETTI_2D_THICKNESS], x * 2, y, z * 2), -1.0, 1.0, -0.6, -1.3);
 }
 
-double sampleSpaghetti2d(TerrainNoise *params, int x, int y, int z) {
-    double spaghetti2dModulator = sampleDoublePerlin(&params->noises[OTP_SPAGHETTI_2D_MODULATOR], x * 2, y, z * 2);
-    double rarity = getSpaghettiRarity2d(spaghetti2dModulator);
+double sampleSpaghetti2d(const TerrainNoise *params, int x, int y, int z) {
     double spaghetti2dThickness = map(sampleDoublePerlin(&params->noises[OTP_SPAGHETTI_2D_THICKNESS], x * 2, y, z * 2), -1.0, 1.0, 0.6, 1.3);
-    double spaghetti2d = sampleDoublePerlin(&params->noises[OTP_SPAGHETTI_2D], x / rarity, y / rarity, z / rarity);
-    double a = fabs(rarity * spaghetti2d) - 0.083 * spaghetti2dThickness;
     double spaghetti2dElevation = map(sampleDoublePerlin(&params->noises[OTP_SPAGHETTI_2D_ELEVATION], x, 0.0, z), -1.0, 1.0, floordiv(-64, 8), 8.0);
     double b = fabs(spaghetti2dElevation - y / 8.0) - spaghetti2dThickness;
+    if (b >= 1.0) {
+        return 1.0;
+    }
+    double spaghetti2dModulator = sampleDoublePerlin(&params->noises[OTP_SPAGHETTI_2D_MODULATOR], x * 2, y, z * 2);
+    double rarity = getSpaghettiRarity2d(spaghetti2dModulator);
+    double spaghetti2d = sampleDoublePerlin(&params->noises[OTP_SPAGHETTI_2D], x / rarity, y / rarity, z / rarity);
+    double a = fabs(rarity * spaghetti2d) - 0.083 * spaghetti2dThickness;
     return clamp(fmax(b * b * b, a), -1.0, 1.0);
 }
 
-double sampleSpaghetti3d(TerrainNoise *params, int x, int y, int z) {
+double sampleSpaghetti3d(const TerrainNoise *params, int x, int y, int z) {
     double spaghetti3dRarity = sampleDoublePerlin(&params->noises[OTP_SPAGHETTI_3D_RARITY], x * 2, y, z * 2);
     double spaghetti3dThickness = mapFromUnitTo(sampleDoublePerlin(&params->noises[OTP_SPAGHETTI_3D_THICKNESS], x, y, z), -0.065, -0.088);
     double rarity = getSpaghettiRarity3d(spaghetti3dRarity);
@@ -349,50 +352,53 @@ double sampleSpaghetti3d(TerrainNoise *params, int x, int y, int z) {
     return clamp(fmax(spaghetti3d1, spaghetti3d2) + spaghetti3dThickness, -1.0, 1.0);
 }
 
-double sampleCaveEntrance(TerrainNoise *params, int x, int y, int z) {
+double sampleCaveEntrance(const TerrainNoise *params, int x, int y, int z) {
     double caveEntrance = sampleDoublePerlin(&params->noises[OTP_CAVE_ENTRANCE], x * 0.75, y * 0.5, z * 0.75);
     return caveEntrance + 0.37 + yClampedGradient(y, -10, 30, 0.3, 0.0);
 }
 
-double sampleEntrances(TerrainNoise *params, int x, int y, int z, double spaghettiRoughness) {
+double sampleEntrances(const TerrainNoise *params, int x, int y, int z, double spaghettiRoughness) {
     double spaghetti3d = sampleSpaghetti3d(params, x, y, z);
     double caveEntrance = sampleCaveEntrance(params, x, y, z);
     return fmin(caveEntrance, spaghettiRoughness + spaghetti3d);
 }
 
-double sampleCaveLayer(TerrainNoise *params, int x, int y, int z) {
+double sampleCaveLayer(const TerrainNoise *params, int x, int y, int z) {
     double caveLayer = sampleDoublePerlin(&params->noises[OTP_CAVE_LAYER], x, y * 8, z);
     return caveLayer * caveLayer * 4.0;
 }
 
-double sampleSlopedCheese(TerrainNoise *params, int x, int y, int z, double depth, double factor, double jagged) {
+double sampleSlopedCheese(const TerrainNoise *params, int x, int y, int z, double depth, double factor, double jagged) {
     depth = depth + clampedMap(y, -64, 320, 1.5, -1.5);
     double density = noiseGradientDensity(factor, depth + jagged);
     return density + sampleBase3dNoise(&params->base3dNoise, x, y, z);
 }
 
-double sampleCaveCheese(TerrainNoise *params, int x, int y, int z, double slopedCheese) {
+double sampleCaveCheese(const TerrainNoise *params, int x, int y, int z, double slopedCheese) {
     double caveCheese = sampleDoublePerlin(&params->noises[OTP_CAVE_CHEESE], x, y * 0.6666666666666666, z);
     return clamp(0.27 + caveCheese, -1.0, 1.0) + clamp(1.5 + (-0.64 * slopedCheese), 0.0, 0.5);
 }
 
-double samplePillars(TerrainNoise *params, int x, int y, int z) {
+double samplePillars(const TerrainNoise *params, int x, int y, int z) {
     double pillar = sampleDoublePerlin(&params->noises[OTP_PILLAR], x * 25, y * 0.3, z * 25);
     double pillarRareness = map(sampleDoublePerlin(&params->noises[OTP_PILLAR_RARENESS], x, y, z), -1.0, 1.0, 0.0, -2.0);
     double pillarThickness = map(sampleDoublePerlin(&params->noises[OTP_PILLAR_THICKNESS], x, y, z), -1.0, 1.0, 0.0, 1.1);
     return (pillar * 2.0 + pillarRareness) * pillarThickness * pillarThickness * pillarThickness;
 }
 
-double sampleNoodle(TerrainNoise *params, int x, int y, int z) {
+double sampleNoodle(const TerrainNoise *params, int x, int y, int z) {
     double noodle = yLimitedInterpolatable(y, sampleDoublePerlin(&params->noises[OTP_NOODLE], x, y, z), -60, 320, -1);
+    if (noodle >= -1000000.0 && noodle < 0.0) {
+        return 64.0;
+    }
     double noodleThickness = yLimitedInterpolatable(y, map(sampleDoublePerlin(&params->noises[OTP_NOODLE_THICKNESS], x, y, z), -1.0, 1.0, -0.05, -0.1), -60, 320, 0);
     double noodleRidgeA = yLimitedInterpolatable(y, sampleDoublePerlin(&params->noises[OTP_NOODLE_RIDGE_A], x * 2.6666666666666665, y * 2.6666666666666665, z * 2.6666666666666665), -60, 320, 0);
     double noodleRidgeB = yLimitedInterpolatable(y, sampleDoublePerlin(&params->noises[OTP_NOODLE_RIDGE_B], x * 2.6666666666666665, y * 2.6666666666666665, z * 2.6666666666666665), -60, 320, 0);
     double scaledMax = 1.5 * fmax(fabs(noodleRidgeA), fabs(noodleRidgeB));
-    return rangeChoice(noodle, -1000000.0, 0.0, 64.0, noodleThickness + scaledMax);
+    return noodleThickness + scaledMax;
 }
 
-double sampleUnderground(TerrainNoise *params, int x, int y, int z, double spaghettiRoughness, double entrances, double slopedCheese) {
+double sampleUnderground(const TerrainNoise *params, int x, int y, int z, double spaghettiRoughness, double entrances, double slopedCheese) {
     double spaghetti2d = sampleSpaghetti2d(params, x, y, z);
     double caveLayer = sampleCaveLayer(params, x, y, z);
     double a = fmin(caveLayer + sampleCaveCheese(params, x, y, z, slopedCheese), entrances);
@@ -402,13 +408,15 @@ double sampleUnderground(TerrainNoise *params, int x, int y, int z, double spagh
     return fmax(b, c);
 }
 
-double sampleFinalDensity(TerrainNoise *params, int x, int y, int z, double spaghettiRoughness, double entrances, double slopedCheese) {
+double sampleFinalDensity(const TerrainNoise *params, int x, int y, int z, double spaghettiRoughness, double entrances, double slopedCheese) {
     double a = fmin(slopedCheese, 5.0 * entrances);
-    double b = rangeChoice(slopedCheese, -1000000.0, 1.5625, a, sampleUnderground(params, x, y, z, spaghettiRoughness, entrances, slopedCheese));
+    double b = slopedCheese >= -1000000.0 && slopedCheese < 1.5625
+        ? a
+        : sampleUnderground(params, x, y, z, spaghettiRoughness, entrances, slopedCheese);
     return fmin(postProcess(slideOverworld(b, y)), sampleNoodle(params, x, y, z));
 }
 
-int samplePreliminarySurfaceLevel(TerrainNoise *params, int x, int z) {
+int samplePreliminarySurfaceLevel(const TerrainNoise *params, int x, int z) {
     double px = x * 0.25 + sampleDoublePerlin(&params->g.bn.climate[NP_SHIFT], x * 0.25, 0, z * 0.25) * 4.0;
     double pz = z * 0.25 + sampleDoublePerlin(&params->g.bn.climate[NP_SHIFT], z * 0.25, x * 0.25, 0) * 4.0;
 
@@ -440,7 +448,182 @@ int samplePreliminarySurfaceLevel(TerrainNoise *params, int x, int z) {
     return lowerBound;
 }
 
-void sampleNoiseColumn(TerrainNoise *params, int cellX, int cellZ, int colYMin, int colYMax, double column[]) {
+static inline double sampleDepthNoise(const OctaveNoise *on, int x, int z, int mc) {
+    double noise = sampleOctaveAmp(on, x * 200, 10.0, z * 200, 1.0, 0.0, 1);
+
+    // pre-1.16 terrain expects depth noise at the unnormalised 16-octave scale
+    // (2^16 - 1 = 65535), then scales it by 1/8000. Since `octaveInit` normalises
+    // the amplitudes to sum to 1, restore the vanilla scale first
+    if (mc < MC_1_16_1) {
+        noise *= 65535.0;
+        noise /= 8000.0;
+    }
+
+    noise = noise < 0.0 ? -noise * 0.3 : noise;
+
+    if (mc >= MC_1_16_1) {
+        noise = noise * 3.0 * 65535.0 / 8000.0 - 2.0;
+        if (noise < 0.0) {
+            return 17.0 * noise / 28.0 / 64.0;
+        }
+        return fmin(noise, 1.0) * 17.0 / 40.0 / 64.0;
+    }
+
+    noise = noise * 3.0 - 2.0;
+
+    if (mc <= MC_1_13_2) {
+        if (noise < 0.0) {
+            noise = noise / 2.0;
+            if (noise < -1.0) {
+                noise = -1.0;
+            }
+            noise = noise / 1.4 / 2.0;
+        } else {
+            if (noise > 1.0) {
+                noise = 1.0;
+            }
+            noise = noise / 8.0;
+        }
+        return noise;
+    }
+
+    if (noise < 0.0) {
+        return noise / 28.0;
+    }
+    return fmin(noise, 1.0) / 40.0;
+}
+
+static inline void getWeightedDepthAndScale(const Generator *g, const OctaveNoise *on, int cellX, int cellZ, double *depth, double *scale) {
+    // 10 / sqrt(i**2 + j**2 + 0.2)
+    static const float BIOME_KERNEL[25] = {
+        3.492151499f, 4.385290146f, 4.879500389f, 4.385290146f, 3.492151499f,
+        4.385290146f, 6.741998196f, 9.128708839f, 6.741998196f, 4.385290146f,
+        4.879500389f, 9.128708839f, 22.36067963f, 9.128708839f, 4.879500389f,
+        4.385290146f, 6.741998196f, 9.128708839f, 6.741998196f, 4.385290146f,
+        3.492151499f, 4.385290146f, 4.879500389f, 4.385290146f, 3.492151499f,
+    };
+
+    Range r = {4, cellX - 2, cellZ - 2, 5, 5, 0, 1};
+    int *cache = allocCache(g, r);
+    genBiomes(g, cache, r);
+
+    double depthAtCenter, scaleAtCenter;
+    int biomeAtCenter = cache[2 * r.sx + 2];
+    getBiomeDepthAndScale(biomeAtCenter, &depthAtCenter, &scaleAtCenter, NULL);
+
+    double weightedScale = 0.0;
+    double weightedDepth = 0.0;
+    double totalWeight = 0.0;
+
+    for (int rz = 0; rz < 5; ++rz) {
+        for (int rx = 0; rx < 5; ++rx) {
+            int biomeId = cache[rz * r.sx + rx];
+            double biomeDepth, biomeScale;
+            getBiomeDepthAndScale(biomeId, &biomeDepth, &biomeScale, NULL);
+
+            double weight = BIOME_KERNEL[rx + rz * 5] / (biomeDepth + 2.0);
+            if (biomeDepth > depthAtCenter) {
+                weight *= 0.5;
+            }
+
+            weightedScale += biomeScale * weight;
+            weightedDepth += biomeDepth * weight;
+            totalWeight += weight;
+        }
+    }
+    free(cache);
+
+    weightedScale /= totalWeight;
+    weightedDepth /= totalWeight;
+    weightedScale = weightedScale * 0.9 + 0.1;
+    weightedDepth = (weightedDepth * 4.0 - 1.0) / 8.0;
+
+    if (g->mc >= MC_1_16_1) {
+        *depth = weightedDepth * 17.0 / 64.0;
+        *scale = 96.0 / weightedScale;
+    } else {
+        double noise = sampleDepthNoise(on, cellX, cellZ, g->mc);
+        *depth = weightedDepth + noise;
+        if (g->mc <= MC_1_13_2) {
+            *depth = weightedDepth + noise * 0.2;
+        }
+        *scale = weightedScale;
+    }
+}
+
+static inline double computeNoiseFalloff(double depth, double scale, int y) {
+    double fallOff = ((double)y - (8.5 + depth * 8.5 / 8.0 * 4.0)) * 12.0 * 128.0 / 256.0 / scale;
+    if (fallOff < 0.0) {
+        fallOff *= 4.0;
+    }
+    return fallOff;
+}
+
+void sampleOWNoiseColumnOld(const TerrainNoise *params, int cellX, int cellZ, int colYMin, int colYMax, double column[]) {
+    const int worldHeight = 256;
+    const int cellHeight = 2 << 2;
+    const int noiseSizeY = floordiv(worldHeight, cellHeight);
+
+    const double densityFactor = 1.0;
+    const double densityOffset = -0.46875;
+
+    const double maxNoiseY = (double)(noiseSizeY + 1) - 4.0;
+    const double minNoiseY = 0;
+
+    const int topSlideTarget = -10;
+    const int topSlideSize = 3;
+    const int topSlideOffset = 0;
+
+    const int bottomSlideTarget = -30;
+    const int bottomSlideSize = 0;
+    const int bottomSlideOffset = 0;
+
+    double depth, scale;
+    getWeightedDepthAndScale(&params->g, &params->sn.octdepth, cellX, cellZ, &depth, &scale);
+
+    double randomOffset = 0.0;
+    if (params->g.mc >= MC_1_16_1) {
+        randomOffset = sampleDepthNoise(&params->sn.octdepth, cellX, cellZ, params->g.mc);
+    }
+
+    for (int y = colYMin; y <= colYMax; ++y) {
+        double noise = sampleSurfaceNoise(&params->sn, cellX, y, cellZ);
+
+        if (params->g.mc >= MC_1_16_1) {
+            double fallOff = 1.0 - (double)y * 2.0 / (double)noiseSizeY + randomOffset;
+            fallOff = fallOff * densityFactor + densityOffset;
+            fallOff = (fallOff + depth) * scale;
+            noise = fallOff > 0.0 ? noise + fallOff * 4.0 : noise + fallOff;
+
+            if (topSlideSize > 0.0) {
+                double t = ((double)(noiseSizeY - y) - topSlideOffset) / topSlideSize;
+                noise = clampedLerp(t, topSlideTarget, noise);
+            }
+
+            if (bottomSlideSize > 0.0) {
+                double t = ((double)y - bottomSlideOffset) / bottomSlideSize;
+                noise = clampedLerp(t, bottomSlideTarget, noise);
+            }
+        } else {
+            noise -= computeNoiseFalloff(depth, scale, y);
+
+            double sizeY = maxNoiseY;
+            double minY = minNoiseY;
+
+            if ((double)y > sizeY) {
+                double t = (y - sizeY - topSlideOffset) / topSlideSize;
+                noise = clampedLerp(t, noise, topSlideTarget);
+            } else if((double)y < minY) {
+                double t = (minY - (double)y) / (minY - 1.0);
+                noise = clampedLerp(t, noise, bottomSlideTarget);
+            }
+        }
+
+        column[y - colYMin] = noise;
+    }
+}
+
+void sampleNoiseColumn(const TerrainNoise *params, int cellX, int cellZ, int colYMin, int colYMax, double column[]) {
     switch (params->g.dim) {
     case DIM_NETHER:
         sampleNetherNoiseColumn(&params->base3dNoise, cellX, cellZ, colYMin, colYMax, column);
@@ -449,6 +632,10 @@ void sampleNoiseColumn(TerrainNoise *params, int cellX, int cellZ, int colYMin, 
         sampleNoiseColumnEnd(column, &params->sn, &params->g.en, cellX, cellZ, colYMin, colYMax);
         return;
     default: break;
+    }
+    if (params->g.mc <= MC_1_17_1) {
+        sampleOWNoiseColumnOld(params, cellX, cellZ, colYMin, colYMax, column);
+        return;
     }
 
     const int minY = -64;
@@ -513,7 +700,7 @@ int generateColumn(uint8_t blocks[], const double *ds00, const double *ds01, con
     return worldMinY;
 }
 
-void generateRegion(TerrainNoise *params, int chunkX, int chunkZ, int chunkW, int chunkH, uint8_t (*blocks)[], int colYMin, int colYMax, int* ys, int flag) {
+void generateRegion(const TerrainNoise *params, int chunkX, int chunkZ, int chunkW, int chunkH, uint8_t (*blocks)[], int colYMin, int colYMax, int* ys, int flag) {
     const int blockH = chunkH << 4;
 
     int cellWidth, cellHeight;
@@ -579,14 +766,14 @@ void generateRegion(TerrainNoise *params, int chunkX, int chunkZ, int chunkW, in
     free(ds);
 }
 
-double sampleNetherFinalDensity(BlendedNoise* base3dNoise, int x, int y, int z) {
+double sampleNetherFinalDensity(const BlendedNoise* base3dNoise, int x, int y, int z) {
     double sample = sampleBase3dNoise(base3dNoise, x, y, z);
     sample = slideNetherLike(sample, 0, 128, y);
     sample = postProcess(sample);
     return sample; 
 }
 
-void sampleNetherNoiseColumn(BlendedNoise* base3dNoise, int cellX, int cellZ, int colYMin, int colYMax, double column[]) {
+void sampleNetherNoiseColumn(const BlendedNoise* base3dNoise, int cellX, int cellZ, int colYMin, int colYMax, double column[]) {
     const int minY = 0;
     const int cellWidth = 1 << 2;
     const int cellHeight = 2 << 2;

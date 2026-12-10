@@ -4,6 +4,8 @@
 #include "features/abandoned_camp.h"
 #include "features/end_city.h"
 #include "features/fortress.h"
+#include "features/mineshaft.h"
+#include "features/ocean_ruin.h"
 #include "features/stronghold.h"
 
 #include <stdio.h>
@@ -61,6 +63,17 @@ uint64_t getPopulationSeed(int mc, uint64_t ws, int x, int z)
         b = (int64_t)b / 2 * 2 + 1;
     }
     return (x * a + z * b) ^ ws;
+}
+
+int isSlimeChunk(uint64_t seed, int chunkX, int chunkZ) {
+    uint64_t rnd = seed;
+    rnd += (int)(chunkX * 0x5ac0db);
+    rnd += (int)(chunkX * chunkX * 0x4c1906);
+    rnd += (int)(chunkZ * 0x5f24f);
+    rnd += (int)(chunkZ * chunkZ) * 0x4307a7ULL;
+    rnd ^= 0x3ad8025fULL;
+    setSeed(&rnd, rnd);
+    return nextInt(&rnd, 10) == 0;
 }
 
 void createPos3List(Pos3List* list, int initialCapacity)
@@ -303,6 +316,17 @@ int getStructureSaltConfig(int structureType, int mc, int biome, StructureSaltCo
     ss_igloo_1192 =                                 {4,  3},
     ss_igloo_263 =                                  {4, 21},
 
+    ss_ocean_ruin_113 =                             {3,  8},
+    ss_ocean_ruin_1161 =                            {4,  9},
+    ss_ocean_ruin_cold_118 =                        {4,  9},
+    ss_ocean_ruin_warm_118 =                        {4, 10},
+    ss_ocean_ruin_cold_1192 =                       {4, 10},
+    ss_ocean_ruin_warm_1192 =                       {4, 11},
+    ss_ocean_ruin_cold_1194 =                       {4,  7},
+    ss_ocean_ruin_warm_1194 =                       {4,  8},
+    ss_ocean_ruin_cold_263 =                        {4, 25},
+    ss_ocean_ruin_warm_263 =                        {4, 26},
+
     ss_jungle_pyramid_113 =                         {3,  3},
     ss_jungle_pyramid_1161 =                        {4,  2},
     ss_jungle_pyramid_1194 =                        {4,  4},
@@ -359,6 +383,13 @@ int getStructureSaltConfig(int structureType, int mc, int biome, StructureSaltCo
     ss_stronghold_1192 =                            {4,  8},
     ss_stronghold_1194 =                            {4, 19},
     ss_stronghold_263 =                             {4, 37},
+
+    ss_mineshaft_113 =                              {2,  0},
+    ss_mineshaft_1161 =                             {3,  0},
+    ss_mineshaft_1194 =                             {3,  1},
+
+    ss_mineshaft_mesa_118 =                         {3,  1},
+    ss_mineshaft_mesa_1194 =                        {3,  2},
 
     ss_ruined_portal_nether_118 =                   {4, 24},
     ss_ruined_portal_nether_1192 =                  {4, 25},
@@ -428,6 +459,25 @@ int getStructureSaltConfig(int structureType, int mc, int biome, StructureSaltCo
         else if (mc < MC_26_3) *ssconf = ss_igloo_1192;
         else *ssconf = ss_igloo_263;
         return mc >= MC_1_13;
+    case Ocean_Ruin:
+        if (mc < MC_1_16_1) *ssconf = ss_ocean_ruin_113;
+        else if (mc < MC_1_18) *ssconf = ss_ocean_ruin_1161;
+        else if (mc < MC_1_19_2) {
+            *ssconf = biome == warm_ocean || biome == lukewarm_ocean ||
+            biome == deep_lukewarm_ocean || biome == deep_warm_ocean
+            ? ss_ocean_ruin_warm_118 : ss_ocean_ruin_cold_118;
+        }
+        else if (mc < MC_1_19_4) { // deep_warm_ocean was removed in 1.18
+            *ssconf = biome == warm_ocean || biome == lukewarm_ocean ||
+            biome == deep_lukewarm_ocean ? ss_ocean_ruin_warm_1192 : ss_ocean_ruin_cold_1192;
+        } else if (mc < MC_26_3) {
+            *ssconf = biome == warm_ocean || biome == lukewarm_ocean ||
+            biome == deep_lukewarm_ocean ? ss_ocean_ruin_warm_1194 : ss_ocean_ruin_cold_1194;
+        } else {
+            *ssconf = biome == warm_ocean || biome == lukewarm_ocean ||
+            biome == deep_lukewarm_ocean ? ss_ocean_ruin_warm_263 : ss_ocean_ruin_cold_263;
+        }
+        return mc >= MC_1_13;
     case Jungle_Pyramid:
         if (mc < MC_1_16_1) *ssconf = ss_jungle_pyramid_113;
         else if (mc < MC_1_19_4) *ssconf = ss_jungle_pyramid_1161;
@@ -492,6 +542,18 @@ int getStructureSaltConfig(int structureType, int mc, int biome, StructureSaltCo
         else if (mc < MC_1_19_4) *ssconf = ss_stronghold_1192;
         else if (mc < MC_26_3) *ssconf = ss_stronghold_1194;
         else *ssconf = ss_stronghold_263;
+        return mc >= MC_1_13;
+    case Mineshaft:
+        if (mc < MC_1_16_1) *ssconf = ss_mineshaft_113;
+        else if (mc < MC_1_18) *ssconf = ss_mineshaft_1161;
+        else if (mc < MC_1_19_4) {
+            if (getCategory(mc, biome) == mesa) *ssconf = ss_mineshaft_mesa_118;
+            else *ssconf = ss_mineshaft_1161;
+        }
+        else {
+            if (getCategory(mc, biome) == mesa) *ssconf = ss_mineshaft_mesa_1194;
+            else *ssconf = ss_mineshaft_1194;
+        }
         return mc >= MC_1_13;
     case Ruined_Portal_N:
         if (mc < MC_1_19_2) *ssconf = ss_ruined_portal_nether_118;
@@ -683,7 +745,11 @@ int getMineshafts(int mc, uint64_t seed, int cx0, int cz0, int cx1, int cz1,
             else
             {
                 skipNextN(&s, 1);
-                if unlikely(nextDouble(&s) < 0.004)
+                int isStart;
+                if (mc == MC_B1_8) isStart = nextInt(&s, 80) == 0;
+                else if (mc < MC_1_4) isStart = nextInt(&s, 100) == 0;
+                else isStart = nextDouble(&s) < (mc < MC_1_7 ? 0.01 : 0.004);
+                if unlikely(isStart)
                 {
                     int d = i;
                     if (-i > d) d = -i;
@@ -1393,7 +1459,7 @@ Pos getSpawn(const Generator *g)
         return spawn;
 
     SurfaceNoise sn;
-    initSurfaceNoise(&sn, DIM_OVERWORLD, g->seed);
+    initSurfaceNoise(&sn, DIM_OVERWORLD, g->seed, g->mc);
 
     if (g->mc <= MC_1_12)
     {
@@ -1891,7 +1957,7 @@ int isViableNetherFossilPos(Generator *g, BlendedNoise *noise, int blockX, int b
     BlendedNoise local;
     if (!noise)
     {
-        initBlendedNoise(&local, g->seed, DIM_NETHER);
+        initBlendedNoise(&local, g->seed, DIM_NETHER, g->mc);
         noise = &local;
     }
 
@@ -2376,84 +2442,65 @@ int isViableEndCityTerrain(const Generator *g, const SurfaceNoise *sn,
     const EndNoise *en = &g->en;
     int chunkX = blockX >> 4;
     int chunkZ = blockZ >> 4;
-    blockX = chunkX * 16 + 7;
-    blockZ = chunkZ * 16 + 7;
-    int cellx = (blockX >> 3);
-    int cellz = (blockZ >> 3);
-
-    enum { y0 = 15, y1 = 18, yn = y1-y0+1 };
-    double ncol[3][3][yn];
-
-    sampleNoiseColumnEnd(ncol[0][0], sn, en, cellx, cellz, y0, y1);
-    sampleNoiseColumnEnd(ncol[0][1], sn, en, cellx, cellz+1, y0, y1);
-    sampleNoiseColumnEnd(ncol[1][0], sn, en, cellx+1, cellz, y0, y1);
-    sampleNoiseColumnEnd(ncol[1][1], sn, en, cellx+1, cellz+1, y0, y1);
-
-    int h00, h01, h10, h11;
-    h00 = getSurfaceHeight(ncol[0][0], ncol[0][1], ncol[1][0], ncol[1][1],
-            y0, y1, 4, (blockX & 7) / 8.0, (blockZ & 7) / 8.0);
+    int legacy = en->mc <= MC_1_12;
 
     uint64_t cs;
-    if (en->mc <= MC_1_18)
+    if (legacy) {
+        // allow int overflow
+        setSeed(&cs, (int32_t)(chunkX + chunkZ * 10387313U));
+    } else if (en->mc <= MC_1_18) {
         setSeed(&cs, chunkX + chunkZ * 10387313ULL);
-    else
+    } else {
         cs = chunkGenerateRnd(g->seed, chunkX, chunkZ);
-
-    switch (nextInt(&cs, 4))
-    {
-    case 0: // (++) 0
-        sampleNoiseColumnEnd(ncol[0][2], sn, en, cellx+0, cellz+2, y0, y1);
-        sampleNoiseColumnEnd(ncol[1][2], sn, en, cellx+1, cellz+2, y0, y1);
-        sampleNoiseColumnEnd(ncol[2][0], sn, en, cellx+2, cellz+0, y0, y1);
-        sampleNoiseColumnEnd(ncol[2][1], sn, en, cellx+2, cellz+1, y0, y1);
-        sampleNoiseColumnEnd(ncol[2][2], sn, en, cellx+2, cellz+2, y0, y1);
-        h01 = getSurfaceHeight(ncol[0][1], ncol[0][2], ncol[1][1], ncol[1][2],
-                y0, y1, 4, ((blockX    ) & 7) / 8.0, ((blockZ + 5) & 7) / 8.0);
-        h10 = getSurfaceHeight(ncol[1][0], ncol[1][1], ncol[2][0], ncol[2][1],
-                y0, y1, 4, ((blockX + 5) & 7) / 8.0, ((blockZ    ) & 7) / 8.0);
-        h11 = getSurfaceHeight(ncol[1][1], ncol[1][2], ncol[2][1], ncol[2][2],
-                y0, y1, 4, ((blockX + 5) & 7) / 8.0, ((blockZ + 5) & 7) / 8.0);
-        break;
-
-    case 1: // (-+) 90
-        sampleNoiseColumnEnd(ncol[0][2], sn, en, cellx+0, cellz+2, y0, y1);
-        sampleNoiseColumnEnd(ncol[1][2], sn, en, cellx+1, cellz+2, y0, y1);
-        h01 = getSurfaceHeight(ncol[0][1], ncol[0][2], ncol[1][1], ncol[1][2],
-                y0, y1, 4, ((blockX    ) & 7) / 8.0, ((blockZ + 5) & 7) / 8.0);
-        h10 = getSurfaceHeight(ncol[0][0], ncol[0][1], ncol[1][0], ncol[1][1],
-                y0, y1, 4, ((blockX - 5) & 7) / 8.0, ((blockZ    ) & 7) / 8.0);
-        h11 = getSurfaceHeight(ncol[0][1], ncol[0][2], ncol[1][1], ncol[1][2],
-                y0, y1, 4, ((blockX - 5) & 7) / 8.0, ((blockZ + 5) & 7) / 8.0);
-        break;
-
-    case 2: // (--) 180
-        h01 = getSurfaceHeight(ncol[0][0], ncol[0][1], ncol[1][0], ncol[1][1],
-                y0, y1, 4, ((blockX    ) & 7) / 8.0, ((blockZ - 5) & 7) / 8.0);
-        h10 = getSurfaceHeight(ncol[0][0], ncol[0][1], ncol[1][0], ncol[1][1],
-                y0, y1, 4, ((blockX - 5) & 7) / 8.0, ((blockZ    ) & 7) / 8.0);
-        h11 = getSurfaceHeight(ncol[0][0], ncol[0][1], ncol[1][0], ncol[1][1],
-                y0, y1, 4, ((blockX - 5) & 7) / 8.0, ((blockZ - 5) & 7) / 8.0);
-        break;
-
-    case 3: // (+-) 270
-        sampleNoiseColumnEnd(ncol[2][0], sn, en, cellx+2, cellz+0, y0, y1);
-        sampleNoiseColumnEnd(ncol[2][1], sn, en, cellx+2, cellz+1, y0, y1);
-        h01 = getSurfaceHeight(ncol[0][0], ncol[0][1], ncol[1][0], ncol[1][1],
-                y0, y1, 4, ((blockX    ) & 7) / 8.0, ((blockZ - 5) & 7) / 8.0);
-        h10 = getSurfaceHeight(ncol[1][0], ncol[1][1], ncol[2][0], ncol[2][1],
-                y0, y1, 4, ((blockX + 5) & 7) / 8.0, ((blockZ    ) & 7) / 8.0);
-        h11 = getSurfaceHeight(ncol[1][0], ncol[1][1], ncol[2][0], ncol[2][1],
-                y0, y1, 4, ((blockX + 5) & 7) / 8.0, ((blockZ - 5) & 7) / 8.0);
-        break;
-
-    default:
-        return 0; // error
     }
-    //printf("%d %d %d %d\n", h00, h01, h10, h11);
-    if (h01 < h00) h00 = h01;
-    if (h10 < h00) h00 = h10;
-    if (h11 < h00) h00 = h11;
-    return h00 >= 60 ? h00 : 0;
+    int rot = nextInt(&cs, 4);
+
+    int x[2] = {chunkX * 16 + 7, chunkX * 16 + 7};
+    int z[2] = {chunkZ * 16 + 7, chunkZ * 16 + 7};
+    x[1] += (rot == 1 || rot == 2) ? -5 : 5;
+    z[1] += (rot == 2 || rot == 3) ? -5 : 5;
+
+    // before 1.13, ChunkPrimer#findGroundBlockIdx reads data[base+255+y]
+    // for end terrain this is the block at (x, y-1, z+1)
+    z[0] += legacy;
+    z[1] += legacy;
+
+    int cellx = MIN(x[0], x[1]) >> 3;
+    int cellz = MIN(z[0], z[1]) >> 3;
+    int nx = (MAX(x[0], x[1]) >> 3) - cellx + 2;
+    int zmax = MAX(z[0], z[1]);
+    // at a grid boundary, the upper Z column has zero weight
+    int nz = (zmax >> 3) - cellz + 1 + ((zmax & 7) != 0);
+
+    // include noise cell below Y=60 for legacy generation
+    const int y0 = 15 - legacy, y1 = 18, yn = y1 - y0 + 1;
+    double ncol[nx][nz][yn];
+    int i, j;
+    for (i = 0; i < nx; i++) {
+        for (j = 0; j < nz; j++) {
+            sampleNoiseColumnEnd(ncol[i][j], sn, en, cellx+i, cellz+j, y0, y1);
+        }
+    }
+
+    int height = 72;
+    #pragma GCC unroll 2
+    for (i = 0; i < 2; i++) {
+        #pragma GCC unroll 2
+        for (j = 0; j < 2; j++) {
+            int ix = (x[i] >> 3) - cellx;
+            int iz = (z[j] >> 3) - cellz;
+            int iz1 = iz + ((z[j] & 7) != 0);
+            int h = getSurfaceHeight(ncol[ix][iz], ncol[ix][iz1], ncol[ix+1][iz], ncol[ix+1][iz1],
+                y0, y1, 4, (x[i] & 7) / 8.0, (z[j] & 7) / 8.0) + legacy;
+            if (h < 60) {
+                return 0;
+            }
+            if (h < height) {
+                height = h;
+            }
+        }
+    }
+    return height;
 }
 
 int isViableNetherFossilTerrain(int cx, int cz, StructureVariant *sv, BlendedNoise *base3dNoise, int mc) {
@@ -2601,6 +2648,10 @@ int getVariant(StructureVariant *r, int structType, int mc, uint64_t seed,
 
     switch (structType)
     {
+    case Ocean_Ruin:
+        r->biome = biomeID; // to determine cold/warm
+        return 1;
+
     case Village:
         if (mc <= MC_1_9)
             return 0;
@@ -3192,6 +3243,7 @@ int getStructurePieces(Piece *list, int n, int stype, StructureSaltConfig ssconf
         p->lootSeeds[0] = absNextLong(&rnd);
         return 1;
     }
+    case Ocean_Ruin: return getOceanRuinLoot(list, n, ssconf, sv, mc, seed, posX, posZ);
     case Shipwreck: {
         static const struct { const char *name; const int sx, sy, sz; const int chestCount; const char *lootTables[3]; const Pos chestPoses[3]; } sw_info[] = {
         {"shipwreck/with_mast", 9, 21, 28, 3, {"chests/shipwreck_supply", "chests/shipwreck_map", "chests/shipwreck_treasure"}, {(Pos) {4, 9}, (Pos) {5, 18}, (Pos) {6, 24}}},
@@ -3664,6 +3716,7 @@ int getStructurePieces(Piece *list, int n, int stype, StructureSaltConfig ssconf
         return count;
     }
     case Stronghold: return getStrongholdLoot(list, n, ssconf, mc, seed, posX >> 4, posZ >> 4);
+    case Mineshaft: return getMineshaftLoot(list, n, ssconf, mc, seed, posX >> 4, posZ >> 4);
     case Abandoned_Camp: return getAbandonedCampPieces(list, ssconf, sv, mc, seed, posX >> 4, posZ >> 4);
     // structures that have one piece and one chest
     case Treasure: {
@@ -6328,8 +6381,13 @@ static const int g_biome_para_range_262_diff[][13] = {
 {-1,0,0,0,0,0,0,0,0,0,0,0,0}};
 
 static const int g_biome_para_range_263_diff[][13] = {
-{dappled_forest          ,  -4500, -1500,  IMIN, -3500,  -1900, IMAX,  IMIN, IMAX,  IMIN, IMAX,  IMIN, IMAX},
+{dappled_forest          ,  -4500,-1500, IMIN,-3500, -1900, IMAX,  IMIN, IMAX,  IMIN, IMAX,  -500, IMAX},
 {-1,0,0,0,0,0,0,0,0,0,0,0,0}};
+
+static const int g_biome_para_range_264_diff[][13] = {
+{ice_caves               ,  IMIN, IMAX,  IMIN, IMAX,  IMIN, IMAX,  IMIN, IMAX,  IMIN, IMAX,     0, IMAX},
+{-1,0,0,0,0,0,0,0,0,0,0,0,0}
+};
 
 /**
  * Gets the min/max parameter values within which a biome change can occur.
@@ -6350,7 +6408,7 @@ const int *getBiomeParaExtremes(int mc)
     static const int extremes[] = {
         -4501, 5500,
         -3500, 6999,
-        -10500, 300,
+        -10500, 3001,
         -7799, 5500,
         1000, 10500, // depth has more dependencies
         -9333, 9333,
@@ -6368,6 +6426,14 @@ const int *getBiomeParaLimits(int mc, int id)
     if (mc <= MC_1_17)
         return NULL;
     int i;
+    if (mc > MC_26_3)
+    {
+        for (i = 0; g_biome_para_range_264_diff[i][0] != -1; i++)
+        {
+            if (g_biome_para_range_264_diff[i][0] == id)
+                return &g_biome_para_range_264_diff[i][1];
+        }
+    }
     if (mc > MC_26_2)
     {
         for (i = 0; g_biome_para_range_263_diff[i][0] != -1; i++)

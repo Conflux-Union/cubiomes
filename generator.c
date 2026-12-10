@@ -136,6 +136,95 @@ void applySeed(Generator *g, int dim, uint64_t seed)
     }
 }
 
+void copyGenerator(const Generator *__restrict src, Generator *__restrict dst) {
+    memcpy(dst, src, sizeof(*dst));
+
+    #define REBASE(p)                                                                         \
+        do {                                                                                  \
+            if (p) {                                                                          \
+                (p) = (void *) ((unsigned char *) dst + ((uintptr_t) (p) - (uintptr_t) src)); \
+            }                                                                                 \
+        } while (0)
+    #define REBASE_LAYER(l)    \
+        do {                   \
+            REBASE((l).p);     \
+            REBASE((l).p2);    \
+            REBASE((l).noise); \
+        } while (0)
+    #define REBASE_NOISE(n)           \
+        do {                          \
+            REBASE((n).octA.octaves); \
+            REBASE((n).octB.octaves); \
+        } while (0)
+
+    if (src->mc >= MC_B1_8 && src->mc <= MC_1_17) {
+        for (int i = 0; i < L_NUM; i++) {
+            REBASE_LAYER(dst->ls.layers[i]);
+        }
+
+        if (src->mc >= MC_1_13 && (src->flags & FORCE_OCEAN_VARIANTS)) {
+            for (int i = 2; i < 5; i++) {
+                REBASE_LAYER(dst->xlayer[i]);
+            }
+        }
+
+        REBASE(dst->ls.entry_1);
+        REBASE(dst->ls.entry_4);
+        REBASE(dst->ls.entry_16);
+        REBASE(dst->ls.entry_64);
+        REBASE(dst->ls.entry_256);
+    } else if (src->mc >= MC_1_18) {
+        REBASE(dst->bn.sp);
+        REBASE(dst->bn.factorSp);
+        REBASE(dst->bn.jaggedSp);
+        for (int i = 0; i < dst->bn.ss.len; i++) {
+            for (int j = 0; j < dst->bn.ss.stack[i].len; j++) {
+                REBASE(dst->bn.ss.stack[i].val[j]);
+            }
+        }
+        for (int i = 0; i < dst->bn.factorSs.len; i++) {
+            for (int j = 0; j < dst->bn.factorSs.stack[i].len; j++) {
+                REBASE(dst->bn.factorSs.stack[i].val[j]);
+            }
+        }
+        for (int i = 0; i < dst->bn.jaggedSs.len; i++) {
+            for (int j = 0; j < dst->bn.jaggedSs.stack[i].len; j++) {
+                REBASE(dst->bn.jaggedSs.stack[i].val[j]);
+            }
+        }
+
+        if (src->dim == DIM_OVERWORLD) {
+            for (int i = 0; i < NP_MAX; i++) {
+                REBASE_NOISE(dst->bn.climate[i]);
+            }
+            REBASE_NOISE(dst->bn.jagged);
+            for (int i = 0; i < TN_MAX; i++) {
+                REBASE_NOISE(dst->bn.terrainNoise[i]);
+            }
+            for (int i = 0; i < AN_MAX; i++) {
+                REBASE_NOISE(dst->bn.aquiferNoise[i]);
+            }
+            REBASE(dst->bn.terrain.octmin.octaves);
+            REBASE(dst->bn.terrain.octmax.octaves);
+            REBASE(dst->bn.terrain.octmain.octaves);
+            REBASE(dst->bn.terrain.octsurf.octaves);
+            REBASE(dst->bn.terrain.octdepth.octaves);
+        }
+    } else if (src->dim == DIM_OVERWORLD) {
+        for (int i = 0; i < 3; i++) {
+            REBASE(dst->bnb.climate[i].octaves);
+        }
+    }
+
+    if (src->dim == DIM_NETHER && src->mc >= MC_1_16_1) {
+        REBASE_NOISE(dst->nn.temperature);
+        REBASE_NOISE(dst->nn.humidity);
+    }
+
+    #undef REBASE_NOISE
+    #undef REBASE_LAYER
+    #undef REBASE
+}
 
 size_t getMinCacheSize(const Generator *g, int scale, int sx, int sy, int sz)
 {
@@ -618,12 +707,12 @@ static int mapLegacyTerrainPoints(
     const Generator *g, const SurfaceNoise *sn,
     int x, int z, int w, int h)
 {
-    static const float biome_kernel[25] = {
-        3.302044127F, 4.104975761F, 4.545454545F, 4.104975761F, 3.302044127F,
-        4.104975761F, 6.194967155F, 8.333333333F, 6.194967155F, 4.104975761F,
-        4.545454545F, 8.333333333F, 50.00000000F, 8.333333333F, 4.545454545F,
-        4.104975761F, 6.194967155F, 8.333333333F, 6.194967155F, 4.104975761F,
-        3.302044127F, 4.104975761F, 4.545454545F, 4.104975761F, 3.302044127F,
+    static const float biome_kernel[25] = { // with 10 / sqrt(i**2 + j**2 + 0.2)
+        3.492151499f, 4.385290146f, 4.879500389f, 4.385290146f, 3.492151499f,
+        4.385290146f, 6.741998196f, 9.128708839f, 6.741998196f, 4.385290146f,
+        4.879500389f, 9.128708839f, 22.36067963f, 9.128708839f, 4.879500389f,
+        4.385290146f, 6.741998196f, 9.128708839f, 6.741998196f, 4.385290146f,
+        3.492151499f, 4.385290146f, 4.879500389f, 4.385290146f, 3.492151499f,
     };
     Range r = {4, x-2, z-2, w+5, h+5, 0, 1};
     int *cache = allocCache(g, r);

@@ -127,7 +127,7 @@ int getChunkNaturalStructures(Generator *g, int chunkX, int chunkZ,
             int sampleBiome;
             NaturalStructure *record = out + count;
 
-            initSurfaceNoise(&surface, DIM_OVERWORLD, g->seed);
+            initSurfaceNoise(&surface, DIM_OVERWORLD, g->seed, g->mc);
             if (mapApproxHeight(&height, &sampleBiome, g, &surface,
                     start.x >> 2, start.z >> 2, 1, 1) != 0)
                 height = 64.0f;
@@ -824,7 +824,7 @@ int getChunkNaturalTreeCandidates(const Generator *g, int chunkX, int chunkZ,
         SurfaceNoise surface;
         float heights[16];
         int heightBiomes[16];
-        initSurfaceNoise(&surface, DIM_OVERWORLD, g->seed);
+        initSurfaceNoise(&surface, DIM_OVERWORLD, g->seed, g->mc);
         if (mapApproxHeight(heights, heightBiomes, g, &surface,
                 chunkX * 4, chunkZ * 4, 4, 4) != 0)
         {

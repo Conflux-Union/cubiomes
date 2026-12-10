@@ -26,6 +26,8 @@ LIBSRC := \
 	generator.c \
 	layers.c \
 	noise.c \
+	xrms.c \
+	sin.c \
 	terrainnoise.c \
 	finders.c \
 	terrain_features.c \
@@ -33,6 +35,9 @@ LIBSRC := \
 	features/end_city.c \
 	features/fortress.c \
 	features/abandoned_camp.c \
+	features/mineshaft.c \
+	features/ocean_ruin.c \
+	features/overworld_fossil.c \
 	features/stronghold.c
 
 LIBOBJ := $(LIBSRC:.c=.o)
