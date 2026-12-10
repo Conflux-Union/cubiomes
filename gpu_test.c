@@ -1123,7 +1123,7 @@ static void runApproxHeightCase(int mc, uint32_t flags, uint64_t seed,
     setupGenerator(&g, mc, flags);
     applySeed(&g, DIM_OVERWORLD, seed);
     SurfaceNoise sn;
-    initSurfaceNoise(&sn, DIM_OVERWORLD, g.seed);
+    initSurfaceNoise(&sn, DIM_OVERWORLD, g.seed, g.mc);
 
     const int w = 4, h = 4;
     float refY[16], pubY[16];
@@ -4289,7 +4289,7 @@ int main(int argc, char **argv)
     static const int versions[] =
     {
         MC_1_18, MC_1_19_2, MC_1_19_4, MC_1_20_6,
-        MC_1_21_4, MC_1_21_5, MC_26_2, MC_26_3,
+        MC_1_21_4, MC_1_21_5, MC_26_2, MC_26_3, MC_26_4,
     };
     const int mainMc = MC_1_21_4;
 
@@ -4357,7 +4357,8 @@ int main(int argc, char **argv)
     {
         if (versions[vi] == mainMc)
             continue;
-        if (!full && versions[vi] != MC_1_18 && versions[vi] != MC_26_3)
+        if (!full && versions[vi] != MC_1_18 && versions[vi] != MC_26_3
+            && versions[vi] != MC_26_4)
             continue;
         runTransparentCase(versions[vi], 0, seeds[0], 0, 0, 0, &total, &fail);
     }
@@ -4403,6 +4404,7 @@ int main(int argc, char **argv)
     }
     runTransparentHeightCase(MC_1_18, 0, seeds[0], 0, 0, &total, &fail);
     runTransparentHeightCase(MC_26_3, 0, seeds[0], 0, 0, &total, &fail);
+    runTransparentHeightCase(MC_26_4, 0, seeds[0], 0, 0, &total, &fail);
     runApproxHeightCase(mainMc, 0, seeds[0], origins[0][0], origins[0][1],
         &total, &fail);
 
@@ -4423,6 +4425,7 @@ int main(int argc, char **argv)
         &total, &fail);
     runZStrideCase(MC_1_18, 0, seeds[0], 0, 0, 96, 8, 7, 4, &total, &fail);
     runZStrideCase(MC_26_3, 0, seeds[0], 0, 0, 96, 8, 33, 4, &total, &fail);
+    runZStrideCase(MC_26_4, 0, seeds[0], 0, 0, 96, 8, 33, 4, &total, &fail);
 
     // cfx product parity: the mod's shim hot path re-run on the fp32
     // kernels, CPU comparison riding the shared drift buckets. Default:
@@ -4444,6 +4447,7 @@ int main(int argc, char **argv)
     {
         runCfxCase(MC_1_18, 0, seeds[0], 0, 0, 2, &total, &fail);
         runCfxCase(MC_26_3, 0, seeds[0], 1000000, 1000000, 2, &total, &fail);
+        runCfxCase(MC_26_4, 0, seeds[0], 1000000, 1000000, 2, &total, &fail);
         runCfxCase(mainMc, LARGE_BIOMES, seeds[0], 100000, 100000, 1,
             &total, &fail);
     }
@@ -4480,6 +4484,10 @@ int main(int argc, char **argv)
         runCfxHeightsSparseCase(MC_26_3, 0, seeds[0], 1000000, 1000000,
             &total, &fail);
         runCfxBiomesSparseCase(MC_26_3, 0, seeds[0], 1000000, 1000000,
+            &total, &fail);
+        runCfxHeightsSparseCase(MC_26_4, 0, seeds[0], 1000000, 1000000,
+            &total, &fail);
+        runCfxBiomesSparseCase(MC_26_4, 0, seeds[0], 1000000, 1000000,
             &total, &fail);
         runCfxHeightsSparseCase(mainMc, LARGE_BIOMES, seeds[0], 100000,
             100000, &total, &fail);
@@ -4530,6 +4538,8 @@ int main(int argc, char **argv)
         runCfxColumnsParityCase(mainMc, 0, seeds[0], 7500000, 7500000,
             &colPts, &fail);
         runCfxColumnsParityCase(MC_26_3, 0, seeds[0], 1000000, 1000000,
+            &colPts, &fail);
+        runCfxColumnsParityCase(MC_26_4, 0, seeds[0], 1000000, 1000000,
             &colPts, &fail);
     }
     runCfxColumnsRefusalCase(seeds[0], &fail);

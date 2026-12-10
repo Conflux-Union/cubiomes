@@ -45,6 +45,7 @@
 #include "tables/btree215.h"
 #include "tables/btree262.h"
 #include "tables/btree263.h"
+#include "tables/btree264.h"
 
 // The kernel hardcodes these instance ids and noise indices; pin the enums.
 _Static_assert(NP_TEMPERATURE == 0 && NP_HUMIDITY == 1
@@ -113,6 +114,7 @@ typedef struct
     const uint64_t *btNodes;
     size_t btStepsSize, btParamSize, btNodesSize;
     uint32_t btLen, btOrder;
+    int btUpperBias;
     float snXZScale, snYScale, snXZFactor, snYFactor;
     int octMinOff, octMaxOff, octMainOff;
 } GpuTables;
@@ -747,7 +749,15 @@ static void packBTree(GpuTables *t, int mc)
     const uint32_t *steps;
     const int32_t (*param)[2];
     const uint64_t *nodes;
-    if (mc >= MC_26_3)
+    if (mc >= MC_26_4)
+    {
+        steps = btree264_steps; param = btree264_param; nodes = btree264_nodes;
+        t->btOrder = btree264_order;
+        t->btStepsSize = sizeof(btree264_steps);
+        t->btParamSize = sizeof(btree264_param);
+        t->btNodesSize = sizeof(btree264_nodes);
+    }
+    else if (mc >= MC_26_3)
     {
         steps = btree263_steps; param = btree263_param; nodes = btree263_nodes;
         t->btOrder = btree263_order;
@@ -817,6 +827,7 @@ static void packBTree(GpuTables *t, int mc)
     t->btParam = &param[0][0];
     t->btNodes = nodes;
     t->btLen = (uint32_t)(t->btNodesSize / sizeof(uint64_t));
+    t->btUpperBias = mc >= MC_26_4 ? 1 : 0;
 }
 
 static int packTables(GpuTables *t, const BiomeNoise *bn)
@@ -1373,8 +1384,10 @@ static cl_int gpuSetTableArgsLocked(cl_kernel k, cl_uint *a)
     err |= g_gpu.cl.fn.SetKernelArg(k, (*a)++, sizeof(cl_mem), &g_gpu.mNodes);
     cl_uint btLen = g_gpu.tables.btLen;
     cl_uint btOrder = g_gpu.tables.btOrder;
+    cl_int btUpperBias = g_gpu.tables.btUpperBias;
     err |= g_gpu.cl.fn.SetKernelArg(k, (*a)++, sizeof(cl_uint), &btLen);
     err |= g_gpu.cl.fn.SetKernelArg(k, (*a)++, sizeof(cl_uint), &btOrder);
+    err |= g_gpu.cl.fn.SetKernelArg(k, (*a)++, sizeof(cl_int), &btUpperBias);
     err |= g_gpu.cl.fn.SetKernelArg(k, (*a)++, sizeof(float),
         &g_gpu.tables.snXZScale);
     err |= g_gpu.cl.fn.SetKernelArg(k, (*a)++, sizeof(float),
@@ -1659,8 +1672,10 @@ static cl_int gpuSetCfxTableArgsLocked(cl_kernel k, cl_uint *a)
     err |= g_gpu.cl.fn.SetKernelArg(k, (*a)++, sizeof(cl_mem), &g_gpu.mNodes);
     cl_uint btLen = g_gpu.tables.btLen;
     cl_uint btOrder = g_gpu.tables.btOrder;
+    cl_int btUpperBias = g_gpu.tables.btUpperBias;
     err |= g_gpu.cl.fn.SetKernelArg(k, (*a)++, sizeof(cl_uint), &btLen);
     err |= g_gpu.cl.fn.SetKernelArg(k, (*a)++, sizeof(cl_uint), &btOrder);
+    err |= g_gpu.cl.fn.SetKernelArg(k, (*a)++, sizeof(cl_int), &btUpperBias);
     err |= g_gpu.cl.fn.SetKernelArg(k, (*a)++, sizeof(float),
         &g_gpu.tables.snXZScale);
     err |= g_gpu.cl.fn.SetKernelArg(k, (*a)++, sizeof(float),
