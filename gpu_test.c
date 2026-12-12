@@ -1455,7 +1455,7 @@ static double cfxModernTerrainNoiseRef(const SurfaceNoise *sn, int x, int y,
 
     for (i = mainFirst; i < 8; i++)
     {
-        interpolation += samplePerlin(&sn->octmain.octaves[i],
+        interpolation += samplePerlin117(&sn->octmain.octaves[i],
             cfxMaintainPrecisionRef(mainX * frequency),
             cfxMaintainPrecisionRef(mainY * frequency),
             cfxMaintainPrecisionRef(mainZ * frequency),
@@ -1475,10 +1475,10 @@ static double cfxModernTerrainNoiseRef(const SurfaceNoise *sn, int x, int y,
         const double sz = cfxMaintainPrecisionRef(dz * frequency);
         const double yScale = smearY * frequency;
         if (blend < 1.0)
-            lower += samplePerlin(&sn->octmin.octaves[i],
+            lower += samplePerlin117(&sn->octmin.octaves[i],
                 sx, sy, sz, yScale, dy * frequency) / frequency;
         if (blend > 0.0)
-            upper += samplePerlin(&sn->octmax.octaves[i],
+            upper += samplePerlin117(&sn->octmax.octaves[i],
                 sx, sy, sz, yScale, dy * frequency) / frequency;
         frequency *= 0.5;
     }
@@ -4167,6 +4167,93 @@ static void runCfxColumnsMetricsCase(uint64_t seed, int *fail)
 }
 #endif /* parked surface-columns GPU path */
 
+/* MC-262252 upper-bound bias regression across both GPU programs:
+ * pins coordinates on a btree264 upper bound so btUpperBias flips MC_26_3 -> MC_26_4. */
+static void runMc262252BiasCase(int *fail)
+{
+    printf("MC-262252 upper-bound bias regression (MC_26_3 vs MC_26_4)\n");
+    fflush(stdout);
+
+    Generator g263, g264;
+    setupGenerator(&g263, MC_26_3, 0);
+    applySeed(&g263, DIM_OVERWORLD, 0ULL);
+    setupGenerator(&g264, MC_26_4, 0);
+    applySeed(&g264, DIM_OVERWORLD, 0ULL);
+
+    // CFX rect + sparse: upstream test_biomes.c fixture (-448,16,-308) via Voronoi block.
+    const int bx = -1791, by = 63, bz = -1231;
+    int x4 = 0, y4 = 0, z4 = 0;
+    voronoiAccess3D(g263.sha, bx, by, bz, &x4, &y4, &z4);
+    if (x4 != -448 || y4 != 16 || z4 != -308)
+    {
+        printf("  FAIL: Voronoi block (%d,%d,%d) mapped to (%d,%d,%d), expected (-448,16,-308)\n",
+            bx, by, bz, x4, y4, z4);
+        *fail = 1;
+        return;
+    }
+    const int cpuCfx263 = sampleBiomeNoise(&g263.bn, NULL, x4, y4, z4, NULL, 0);
+    const int cpuCfx264 = sampleBiomeNoise(&g264.bn, NULL, x4, y4, z4, NULL, 0);
+    if (cpuCfx263 != dark_forest || cpuCfx264 != lush_caves)
+    {
+        printf("  FAIL: CPU (-448,16,-308) got 26.3=%d 26.4=%d, expected %d/%d\n",
+            cpuCfx263, cpuCfx264, dark_forest, lush_caves);
+        *fail = 1;
+    }
+
+    int rect263 = -1, rect264 = -1;
+    int sparse263 = -1, sparse264 = -1;
+    int ty = by, cx = bx, cz = bz;
+    const int rcR263 = gpuCfxSurfaceBiomes(&rect263, &g263.bn, g263.sha,
+        bx, bz, 1, 1, 1, &ty);
+    const int rcR264 = gpuCfxSurfaceBiomes(&rect264, &g264.bn, g264.sha,
+        bx, bz, 1, 1, 1, &ty);
+    const int rcS263 = gpuCfxSurfaceBiomesSparse(&sparse263, &g263.bn, g263.sha,
+        &cx, &cz, &ty, 1, 1, 1);
+    const int rcS264 = gpuCfxSurfaceBiomesSparse(&sparse264, &g264.bn, g264.sha,
+        &cx, &cz, &ty, 1, 1, 1);
+    if (rcR263 != 0 || rcR264 != 0 || rect263 != dark_forest || rect264 != lush_caves)
+    {
+        printf("  FAIL: gpuCfxSurfaceBiomes MC-262252 rc=(%d,%d) got (%d,%d), expected (%d,%d)\n",
+            rcR263, rcR264, rect263, rect264, dark_forest, lush_caves);
+        *fail = 1;
+    }
+    if (rcS263 != 0 || rcS264 != 0 || sparse263 != dark_forest || sparse264 != lush_caves)
+    {
+        printf("  FAIL: gpuCfxSurfaceBiomesSparse MC-262252 rc=(%d,%d) got (%d,%d), expected (%d,%d)\n",
+            rcS263, rcS264, sparse263, sparse264, dark_forest, lush_caves);
+        *fail = 1;
+    }
+
+    // Float surface kernel: q=(405,-511) clamps to sea level 62 with T==5500 on upper bound.
+    const int qx = 405, qz = -511;
+    int cpuSurf263 = -1, cpuSurf264 = -1;
+    int gpuSurf263 = -1, gpuSurf264 = -1;
+    const int modeBefore = gpuGetMode();
+    gpuSetMode(GPU_MODE_OFF);
+    mapOverworldSurfaceBiome(&cpuSurf263, &g263.bn, g263.sha, 4, qx, qz, 1, 1);
+    mapOverworldSurfaceBiome(&cpuSurf264, &g264.bn, g264.sha, 4, qx, qz, 1, 1);
+    gpuSetMode(modeBefore);
+    const int rcF263 = gpuMapOverworldSurfaceBiome(&gpuSurf263, &g263, g263.sha,
+        4, qx, qz, 1, 1, NULL);
+    const int rcF264 = gpuMapOverworldSurfaceBiome(&gpuSurf264, &g264, g264.sha,
+        4, qx, qz, 1, 1, NULL);
+    if (cpuSurf263 != deep_lukewarm_ocean || cpuSurf264 != warm_ocean)
+    {
+        printf("  FAIL: CPU surface q=(%d,%d) got (%d,%d), expected (%d,%d)\n",
+            qx, qz, cpuSurf263, cpuSurf264, deep_lukewarm_ocean, warm_ocean);
+        *fail = 1;
+    }
+    if (rcF263 != 0 || rcF264 != 0
+        || gpuSurf263 != deep_lukewarm_ocean || gpuSurf264 != warm_ocean)
+    {
+        printf("  FAIL: gpuMapOverworldSurfaceBiome MC-262252 rc=(%d,%d) got (%d,%d), expected (%d,%d)\n",
+            rcF263, rcF264, gpuSurf263, gpuSurf264, deep_lukewarm_ocean, warm_ocean);
+        *fail = 1;
+    }
+    printf("  cfx (-448,16,-308): %d->%d (sparse %d->%d) | surface q=(%d,%d): %d->%d\n",
+        rect263, rect264, sparse263, sparse264, qx, qz, gpuSurf263, gpuSurf264);
+}
+
 /* The client's startup warmup thread, for the force-mode race smoke. */
 static void *warmupThread(void *arg)
 {
@@ -4564,6 +4651,7 @@ int main(int argc, char **argv)
     printf("col sections: %lld anchor comparisons\n\n", colPts);
 #endif /* parked surface-columns GPU path */
 
+    runMc262252BiasCase(&fail);
     runCfxMetricsCase(seeds[0], &total, &fail);
     runCfxModeCase(seeds[0], &total, &fail);
 

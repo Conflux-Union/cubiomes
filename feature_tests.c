@@ -209,6 +209,67 @@ static void testModernBambooJungleCandidates(void)
     assert((trees[0].flags & FEATURE_TYPE_EXACT) != 0);
 }
 
+static void testCopyGeneratorModernAndEntry(void)
+{
+    Generator src, dst;
+    memset(&src, 0xAA, sizeof(src));
+    memset(&dst, 0x55, sizeof(dst));
+    setupGenerator(&src, MC_26_4, 0);
+    applySeed(&src, DIM_OVERWORLD, 12345ULL);
+
+    assert(src.bn.terrain.perlinMode == PERLIN_1_17);
+    assert(src.bn.terrain.octsurf.octaves == NULL);
+    assert(src.bn.terrain.octdepth.octaves == NULL);
+
+    float hSrc[16], hDst[16];
+    int bSrc[16], bDst[16];
+    assert(mapOverworldTerrainHeight(hSrc, bSrc, &src.bn, -8, -8, 4, 4) == 0);
+
+    copyGenerator(&src, &dst);
+    assert(dst.bn.terrain.perlinMode == PERLIN_1_17);
+    assert(dst.bn.terrain.octsurf.octaves == NULL);
+    assert(dst.bn.terrain.octdepth.octaves == NULL);
+    assert(dst.bn.terrain.octmin.octaves == dst.bn.terrain.oct + 0);
+    assert(dst.bn.terrain.octmax.octaves == dst.bn.terrain.oct + 16);
+    assert(dst.bn.terrain.octmain.octaves == dst.bn.terrain.oct + 32);
+
+    memset(&src, 0xCC, sizeof(src));
+    assert(mapOverworldTerrainHeight(hDst, bDst, &dst.bn, -8, -8, 4, 4) == 0);
+    assert(memcmp(hSrc, hDst, sizeof(hSrc)) == 0);
+    assert(memcmp(bSrc, bDst, sizeof(bSrc)) == 0);
+
+    Generator s17, d17;
+    memset(&s17, 0xAA, sizeof(s17));
+    setupGenerator(&s17, MC_1_17_1, 0);
+    s17.entry = &s17.ls.layers[L_SHORE_16];
+    applySeed(&s17, DIM_OVERWORLD, 42ULL);
+
+    Range r = {0, -4, -4, 8, 8, 0, 1};
+    int *cacheA = allocCache(&s17, r);
+    assert(cacheA != NULL);
+    assert(genBiomes(&s17, cacheA, r) == 0);
+
+    copyGenerator(&s17, &d17);
+    assert(d17.entry == &d17.ls.layers[L_SHORE_16]);
+    memset(&s17, 0xDD, sizeof(s17));
+
+    int *cacheB = allocCache(&d17, r);
+    assert(cacheB != NULL);
+    assert(genBiomes(&d17, cacheB, r) == 0);
+    assert(memcmp(cacheA, cacheB, 64 * sizeof(int)) == 0);
+    free(cacheA);
+    free(cacheB);
+
+    /* External custom entry layers must stay untouched by copyGenerator(). */
+    memset(&s17, 0xAA, sizeof(s17));
+    setupGenerator(&s17, MC_1_17_1, 0);
+    Layer extLayer;
+    memset(&extLayer, 0, sizeof(extLayer));
+    s17.entry = &extLayer;
+    copyGenerator(&s17, &d17);
+    assert(d17.entry == &extLayer);
+}
+
 int main(void)
 {
     testUnsupportedGenerator();
@@ -220,5 +281,6 @@ int main(void)
     testDarkForestCandidates();
     testUnsupportedVegetationPipeline();
     testModernBambooJungleCandidates();
+    testCopyGeneratorModernAndEntry();
     return 0;
 }

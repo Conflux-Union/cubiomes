@@ -168,6 +168,9 @@ void copyGenerator(const Generator *__restrict src, Generator *__restrict dst) {
             }
         }
 
+        if (dst->entry && (uintptr_t) src->entry - (uintptr_t) src < sizeof(*src)) {
+            REBASE(dst->entry);
+        }
         REBASE(dst->ls.entry_1);
         REBASE(dst->ls.entry_4);
         REBASE(dst->ls.entry_16);

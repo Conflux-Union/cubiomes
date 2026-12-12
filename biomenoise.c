@@ -932,6 +932,8 @@ static void initLegacyXoroshiroOctaves(
 static void initModernTerrainNoise(SurfaceNoise *sn,
     uint64_t xlo, uint64_t xhi)
 {
+    memset(sn, 0, sizeof(*sn));
+    sn->perlinMode = PERLIN_1_17;
     // Xoroshiro random splitter salt for "minecraft:terrain".
     Xoroshiro xr = {
         xlo ^ 0x1ee555222ef96f14ULL,
@@ -1512,7 +1514,7 @@ static double sampleModernTerrainNoise(
     for (i = 0; i < 8; i++)
     {
         const PerlinNoise *noise = &sn->octmain.octaves[i];
-        interpolation += samplePerlin(noise,
+        interpolation += samplePerlin117(noise,
             maintainPrecisionModern(mainX * frequency),
             maintainPrecisionModern(mainY * frequency),
             maintainPrecisionModern(mainZ * frequency),
@@ -1532,10 +1534,10 @@ static double sampleModernTerrainNoise(
         const double sz = maintainPrecisionModern(dz * frequency);
         const double yScale = smearY * frequency;
         if (blend < 1.0)
-            lower += samplePerlin(&sn->octmin.octaves[i],
+            lower += samplePerlin117(&sn->octmin.octaves[i],
                 sx, sy, sz, yScale, dy * frequency) / frequency;
         if (blend > 0.0)
-            upper += samplePerlin(&sn->octmax.octaves[i],
+            upper += samplePerlin117(&sn->octmax.octaves[i],
                 sx, sy, sz, yScale, dy * frequency) / frequency;
         frequency *= 0.5;
     }
